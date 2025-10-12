@@ -2,17 +2,64 @@
 version: '3.8'
 
 services:
+  # PostgreSQL Master Database
+  postgres-master:
+    build: ./postgres/master
+    container_name: postgres-master
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_master_data:/var/lib/postgresql/data
+      - postgres_archive:/var/lib/postgresql/archive
+      - postgres_logs:/var/log/postgresql
+    environment:
+      - POSTGRES_DB=testdb
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # PostgreSQL Standby Database
+  postgres-standby:
+    build: ./postgres/standby
+    container_name: postgres-standby
+    ports:
+      - "5434:5432"
+    volumes:
+      - postgres_standby_data:/var/lib/postgresql/data
+      - postgres_archive:/var/lib/postgresql/archive
+      - postgres_logs:/var/log/postgresql
+    environment:
+      - POSTGRES_DB=testdb
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - MASTER_HOST=postgres-master
+      - REPLICATION_USER=replicator
+      - REPLICATION_PASSWORD=replicator_password
+    depends_on:
+      postgres-master:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Keep original slaves for comparison
   postgres-slave1:
     build: ./postgres/slave1
     container_name: postgres-slave1
     ports:
-      - "5433:5432"
+      - "5435:5432"
 
   postgres-slave2:
     build: ./postgres/slave2
     container_name: postgres-slave2
     ports:
-      - "5434:5432"
+      - "5436:5432"
 
   haproxy:
     build: ./haproxy
@@ -20,8 +67,14 @@ services:
     ports:
       - "5432:5432"
     depends_on:
-      - postgres-slave1
-      - postgres-slave2
+      postgres-master:
+        condition: service_healthy
+      postgres-standby:
+        condition: service_healthy
+      postgres-slave1:
+        condition: service_started
+      postgres-slave2:
+        condition: service_started
 
   backend1:
     build: ./backend
@@ -49,3 +102,27 @@ services:
     depends_on:
       - backend1
       - backend2
+
+  # Failover Manager Service
+  failover-manager:
+    build: ./failover
+    container_name: failover-manager
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./failover/logs:/app/logs
+    environment:
+      - MASTER_CONTAINER=postgres-master
+      - STANDBY_CONTAINER=postgres-standby
+      - HAPROXY_CONTAINER=haproxy
+    depends_on:
+      postgres-master:
+        condition: service_healthy
+      postgres-standby:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_master_data:
+  postgres_standby_data:
+  postgres_archive:
+  postgres_logs:

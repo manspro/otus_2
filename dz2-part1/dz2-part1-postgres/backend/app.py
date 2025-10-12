@@ -8,7 +8,7 @@ DB_HOST = os.environ.get("DB_HOST", "localhost")
 DB_PORT = os.environ.get("DB_PORT", 5432)
 DB_USER = os.environ.get("DB_USER", "postgres")
 DB_PASS = os.environ.get("DB_PASS", "postgres")
-DB_NAME = os.environ.get("DB_NAME", "postgres")
+DB_NAME = os.environ.get("DB_NAME", "testdb")
 BACKEND_ID = os.environ.get("BACKEND_ID", "unknown-backend")
 
 @app.route("/health")
@@ -26,14 +26,22 @@ def data():
             dbname=DB_NAME
         )
         cur = conn.cursor()
-        cur.execute("SELECT now(), inet_server_addr();")
+        cur.execute("SELECT now(), inet_server_addr(), pg_is_in_recovery();")
         result = cur.fetchone()
+        
+        # Get test data count
+        cur.execute("SELECT COUNT(*) FROM test_data;")
+        count_result = cur.fetchone()
+        
         conn.close()
 
         response = {
             "timestamp": str(result[0]),
             "postgres_ip": result[1],
-            "backend_id": BACKEND_ID
+            "backend_id": BACKEND_ID,
+            "is_standby": result[2],
+            "role": "standby" if result[2] else "master",
+            "test_records": count_result[0]
         }
 
         print(f"[{BACKEND_ID}] -> Connected to PostgreSQL at {result[1]}")
